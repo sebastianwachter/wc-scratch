@@ -92,8 +92,8 @@ export class Scratch extends HTMLElement {
   }
 
   /**
-   * Lifecycle callback that gets invoked when the element is appended to the DOM. The slot shoudl be populated at this point.
-   * Uses the slot's width and height vlaues to set the canvas' size to hide the slot. Also fills the canvas initially with the defined color.
+   * Lifecycle callback that gets invoked when the element is appended to the DOM. The slot should be populated at this point.
+   * Uses the slot's width and height values to set the canvas' size to hide the slot. Also fills the canvas initially with the defined color.
    */
   connectedCallback (): void {
     this.connectionController?.abort()
@@ -114,11 +114,17 @@ export class Scratch extends HTMLElement {
     const { width, height } = (slotChild ?? this).getBoundingClientRect()
     const newWidth = Math.floor(width)
     const newHeight = Math.floor(height)
+    const devicePixelRatio = window.devicePixelRatio || 1
+    const deviceWidth = newWidth > 0 ? Math.max(1, Math.round(newWidth * devicePixelRatio)) : 0
+    const deviceHeight = newHeight > 0 ? Math.max(1, Math.round(newHeight * devicePixelRatio)) : 0
     this.canvas.style.width = `${newWidth}px`
-    this.canvas.width = newWidth
+    this.canvas.width = deviceWidth
     this.canvas.style.height = `${newHeight}px`
-    this.canvas.height = newHeight
+    this.canvas.height = deviceHeight
     this.context = this.canvas.getContext('2d', { willReadFrequently: this.percentageUpdate })
+    const scaleX = newWidth > 0 ? this.canvas.width / newWidth : 1
+    const scaleY = newHeight > 0 ? this.canvas.height / newHeight : 1
+    this.context?.setTransform(scaleX, 0, 0, scaleY, 0, 0)
     this.fillArea()
   }
 
@@ -249,7 +255,10 @@ export class Scratch extends HTMLElement {
     if (this.scratchSourceImage === null) {
       const { width, height } = this.context.canvas
       this.context.fillStyle = this.scratchColor
+      this.context.save()
+      this.context.setTransform(1, 0, 0, 1, 0, 0)
       this.context.fillRect(0, 0, width, height)
+      this.context.restore()
     } else {
       // I don't know how to write a test for this case :()
       const context = this.context
@@ -281,7 +290,10 @@ export class Scratch extends HTMLElement {
     if (this.context === null) return
     const { width, height } = this.context.canvas
     this.context.globalCompositeOperation = 'destination-out'
+    this.context.save()
+    this.context.setTransform(1, 0, 0, 1, 0, 0)
     this.context.fillRect(0, 0, width, height)
+    this.context.restore()
     this.context.globalCompositeOperation = 'source-over'
     if (this.percentageUpdate) this.emitEvent(ScratchEvents.PERCENTAGE_UPDATE, 100)
   }
@@ -313,21 +325,26 @@ export class Scratch extends HTMLElement {
   calcAreaCleared (): void {
     if (this.context === null) return
     const { width, height } = this.context.canvas
+    if (width === 0 || height === 0) {
+      this.emitEvent(ScratchEvents.PERCENTAGE_UPDATE, 0)
+      return
+    }
     const { data } = this.context.getImageData(0, 0, width, height)
     /*
-     * Data is an array that contains quadrupels of RGBA values -> for the cleared area calculation we are
-     * only interestesd in the alpha channel (0 = transparent / 255 = fully visible) of this quadrupel.
+     * Data is an array that contains quadruples of RGBA values -> for the cleared area calculation we are
+     * only interested in the alpha channel (0 = transparent / 255 = fully visible) of this quadrupel.
+     * The alpha value of the k-th quadrupel lives at data[4k + 3], so it is read directly without building an intermediate array.
      */
-    const onlyAlphaChannel = this.getArrayWithValueOfQuadrupleAtNthIndex(data, 3)
+    const alphaCount = Math.max(0, Math.ceil((data.length - 3) / 4))
     const chunkSize = 146
-    const totalChunks = Math.ceil(onlyAlphaChannel.length / chunkSize)
+    const totalChunks = Math.ceil(alphaCount / chunkSize)
     if (totalChunks === 0) {
       this.emitEvent(ScratchEvents.PERCENTAGE_UPDATE, 0)
       return
     }
     let clearedChunks = 0
-    for (let i = 0; i < onlyAlphaChannel.length; i += chunkSize) {
-      if (onlyAlphaChannel[i] === 0) clearedChunks += 1
+    for (let i = 0; i < alphaCount; i += chunkSize) {
+      if (data[i * 4 + 3] === 0) clearedChunks += 1
     }
     const percentage = Math.round((clearedChunks / totalChunks) * 100)
     this.emitEvent(ScratchEvents.PERCENTAGE_UPDATE, percentage)
