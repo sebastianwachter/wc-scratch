@@ -294,7 +294,8 @@ export class Scratch extends HTMLElement {
      */
     const onlyAlphaChannel = this.getArrayWithValueOfQuadrupleAtNthIndex(data, 3)
     const chunkSize = 146
-    const totalChunks = onlyAlphaChannel.length / chunkSize
+    // Number of sampled pixels: the loop below visits indices 0, chunkSize, 2*chunkSize, ... < length.
+    const totalChunks = Math.ceil(onlyAlphaChannel.length / chunkSize)
     let clearedChunks = 0
     for (let i = clearedChunks; i < onlyAlphaChannel.length; i += chunkSize) {
       if (onlyAlphaChannel[i] === 0) clearedChunks += 1

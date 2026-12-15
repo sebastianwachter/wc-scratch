@@ -31,3 +31,6 @@ coverage
 /playwright-report/
 /blob-report/
 /playwright/.cache/
+
+# Vitest failure attachments
+/.vitest/
