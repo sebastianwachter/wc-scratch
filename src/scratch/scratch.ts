@@ -79,11 +79,11 @@ export class Scratch extends HTMLElement {
   constructor () {
     super()
 
-    this.attachShadow({ mode: 'open' })
-    this.shadowRoot?.appendChild(template.content.cloneNode(true))
+    const shadowRoot = this.attachShadow({ mode: 'open' })
+    shadowRoot.appendChild(template.content.cloneNode(true))
 
-    this.canvas = this.shadowRoot?.querySelector('canvas') ?? new HTMLCanvasElement()
-    this.slotRef = this.shadowRoot?.querySelector('slot') ?? new HTMLSlotElement()
+    this.canvas = shadowRoot.querySelector('canvas')!
+    this.slotRef = shadowRoot.querySelector('slot')!
     this.context = this.canvas.getContext('2d')
     this.lastPosition = { x: 0, y: 0 }
 
@@ -102,16 +102,18 @@ export class Scratch extends HTMLElement {
     window.addEventListener('mousemove', ({ clientX, clientY }: MouseEvent) => this.handleMove({ x: clientX, y: clientY }), { signal })
     window.addEventListener('mouseup', () => this.handleEnd(), { signal })
     window.addEventListener('touchmove', (e: TouchEvent) => {
+      if (e.targetTouches.length === 0) return
       if (this.isDrawing) e.preventDefault()
-      const { targetTouches: [{ clientX, clientY }] } = e
+      const { clientX, clientY } = e.targetTouches[0]
       this.handleMove({ x: clientX, y: clientY })
     }, { passive: false, signal })
     window.addEventListener('touchcancel', () => this.handleEnd(), { signal })
     window.addEventListener('touchend', () => this.handleEnd(), { signal })
 
-    const slotChildNodeBoundingClientRect = this.slotRef.assignedElements()[0].getBoundingClientRect()
-    const newWidth = Math.floor(slotChildNodeBoundingClientRect.width)
-    const newHeight = Math.floor(slotChildNodeBoundingClientRect.height)
+    const slotChild: Element | undefined = this.slotRef.assignedElements()[0]
+    const { width, height } = (slotChild ?? this).getBoundingClientRect()
+    const newWidth = Math.floor(width)
+    const newHeight = Math.floor(height)
     this.canvas.style.width = `${newWidth}px`
     this.canvas.width = newWidth
     this.canvas.style.height = `${newHeight}px`
@@ -144,7 +146,8 @@ export class Scratch extends HTMLElement {
    * @returns {number}
    */
   get brushSize (): number {
-    return parseInt(this.getAttribute(ScratchAttributes.BRUSH_SIZE) ?? '10', 10)
+    const size = Number.parseFloat(this.getAttribute(ScratchAttributes.BRUSH_SIZE) ?? '10')
+    return Number.isFinite(size) && size > 0 ? size : 10
   }
 
   /**
@@ -182,7 +185,7 @@ export class Scratch extends HTMLElement {
    */
   get offsetTop (): number {
     const { top } = this.canvas.getBoundingClientRect()
-    return top + document.body.scrollTop
+    return top
   }
 
   /**
@@ -192,7 +195,7 @@ export class Scratch extends HTMLElement {
    */
   get offsetLeft (): number {
     const { left } = this.canvas.getBoundingClientRect()
-    return left + document.body.scrollLeft
+    return left
   }
 
   /**
@@ -242,6 +245,7 @@ export class Scratch extends HTMLElement {
    */
   fillArea (): void {
     if (this.context === null) return
+    this.context.globalCompositeOperation = 'source-over'
     if (this.scratchSourceImage === null) {
       const { width, height } = this.context.canvas
       this.context.fillStyle = this.scratchColor
@@ -254,9 +258,8 @@ export class Scratch extends HTMLElement {
         this.handleScratchSourceImageLoad(context, scratchSourceImage)
         return
       }
-      this.scratchSourceImage.addEventListener('load', () => this.handleScratchSourceImageLoad(context, scratchSourceImage))
+      this.scratchSourceImage.addEventListener('load', () => this.handleScratchSourceImageLoad(context, scratchSourceImage), { once: true })
     }
-    this.context.globalCompositeOperation = 'source-over'
     if (this.percentageUpdate) this.emitEvent(ScratchEvents.PERCENTAGE_UPDATE, 0)
   }
 
@@ -266,6 +269,7 @@ export class Scratch extends HTMLElement {
    * @returns {void}
    */
   handleScratchSourceImageLoad (context: CanvasRenderingContext2D, scratchSourceImage: HTMLImageElement): void {
+    context.globalCompositeOperation = 'source-over'
     context.drawImage(scratchSourceImage, 0, 0)
   }
 
@@ -278,6 +282,7 @@ export class Scratch extends HTMLElement {
     const { width, height } = this.context.canvas
     this.context.globalCompositeOperation = 'destination-out'
     this.context.fillRect(0, 0, width, height)
+    this.context.globalCompositeOperation = 'source-over'
     if (this.percentageUpdate) this.emitEvent(ScratchEvents.PERCENTAGE_UPDATE, 100)
   }
 
@@ -301,7 +306,8 @@ export class Scratch extends HTMLElement {
   }
 
   /**
-   * Calculates the current amount of cleared pixels with an inaccuracy of 150 from the canvas' ImageData.
+   * Calculates the current percentage of cleared pixels from the canvas' ImageData. To keep it cheap, only every
+   * 146th alpha value (every 146th pixel) is sampled, so the result is an approximation.
    * @returns {void}
    */
   calcAreaCleared (): void {
@@ -315,8 +321,12 @@ export class Scratch extends HTMLElement {
     const onlyAlphaChannel = this.getArrayWithValueOfQuadrupleAtNthIndex(data, 3)
     const chunkSize = 146
     const totalChunks = Math.ceil(onlyAlphaChannel.length / chunkSize)
+    if (totalChunks === 0) {
+      this.emitEvent(ScratchEvents.PERCENTAGE_UPDATE, 0)
+      return
+    }
     let clearedChunks = 0
-    for (let i = clearedChunks; i < onlyAlphaChannel.length; i += chunkSize) {
+    for (let i = 0; i < onlyAlphaChannel.length; i += chunkSize) {
       if (onlyAlphaChannel[i] === 0) clearedChunks += 1
     }
     const percentage = Math.round((clearedChunks / totalChunks) * 100)
@@ -358,6 +368,6 @@ declare global {
 
 declare global {
   interface HTMLElementEventMap {
-    'percentage-update': CustomEvent<{ detail: number }>
+    'percentage-update': CustomEvent<number>
   }
 }

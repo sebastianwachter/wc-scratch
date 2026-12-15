@@ -8,8 +8,7 @@ import {
 import {
   fixture,
   fixtureCleanup,
-  html,
-  oneEvent
+  html
 } from '@open-wc/testing-helpers'
 
 import '../src/scratch/scratch'
@@ -65,18 +64,49 @@ describe('wc-scratch scratch-source <img>', () => {
     img.slot = 'scratch-source'
     img.src = createPngDataUri('#00ff00')
     expect(img.complete).toBe(false)
-    const loaded = oneEvent(img, 'load')
 
     const drawImageSpy = vi.spyOn(CanvasRenderingContext2D.prototype, 'drawImage')
 
     // Act
     const comp = await fixture<Scratch>(html`<wc-scratch><p style="width: ${WIDTH}px; height: ${HEIGHT}px">Scratch!</p>${img}</wc-scratch>`)
-    await loaded
+    await vi.waitFor(() => expect(drawImageSpy).toHaveBeenCalledTimes(1))
 
     // Assert
     expect(drawImageSpy).toHaveBeenCalledTimes(1)
     expect(drawImageSpy).toHaveBeenCalledWith(img, 0, 0)
     expect(pixelAt(comp, 0, 0)).toEqual([0, 255, 0, 255])
     expect(pixelAt(comp, WIDTH - 1, HEIGHT - 1)).toEqual([0, 0, 0, 0])
+  })
+
+  it('draws the scratch-source image with source-over even if scratching happened before it loaded', async () => {
+    // Arrange
+    const img = document.createElement('img')
+    img.slot = 'scratch-source'
+    img.src = createPngDataUri('#ff0000')
+    await img.decode()
+    const comp = await fixture<Scratch>(html`<wc-scratch><p style="width: ${WIDTH}px; height: ${HEIGHT}px">Scratch!</p></wc-scratch>`)
+    comp.scratch({ x: 0, y: 0 })
+
+    // Act
+    comp.handleScratchSourceImageLoad(comp.context!, img)
+
+    // Assert
+    expect(pixelAt(comp, 0, 0)).toEqual([255, 0, 0, 255])
+  })
+
+  it('draws the scratch-source image only once per fillArea call', async () => {
+    // Arrange
+    const img = document.createElement('img')
+    img.slot = 'scratch-source'
+    img.src = createPngDataUri('#0000ff')
+    const drawImageSpy = vi.spyOn(CanvasRenderingContext2D.prototype, 'drawImage')
+    await fixture<Scratch>(html`<wc-scratch><p style="width: ${WIDTH}px; height: ${HEIGHT}px">Scratch!</p>${img}</wc-scratch>`)
+    await vi.waitFor(() => expect(drawImageSpy).toHaveBeenCalledTimes(1))
+
+    // Act: a second load event must not draw again.
+    img.dispatchEvent(new Event('load'))
+
+    // Assert
+    expect(drawImageSpy).toHaveBeenCalledTimes(1)
   })
 })

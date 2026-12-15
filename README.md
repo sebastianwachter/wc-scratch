@@ -4,7 +4,7 @@ A fun scratch card native web component without any dependencies.
 
 ## 🎉 Installation
 
-Install it ith npm:
+Install it with npm:
 
 ```
 npm i wc-scratch
@@ -59,15 +59,15 @@ Example on how to use the `scratch-source` slot:
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
 | brush-size | number | `10` | Defines the [`lineWidth` attribute.](https://developer.mozilla.org/en-US/docs/Web/API/CanvasRenderingContext2D/lineWidth) |
-| brush-shape | string | `'round'` | Defines the [`lineJoin` attribute.](https://developer.mozilla.org/en-US/docs/Web/API/CanvasRenderingContext2D/lineJoin) |
-| scratch-color | string | `'#000000'` | The color you want to scratch away with your scratch card. Can be any valid CSS color.
+| brush-shape | string | `'round'` | Defines the [`lineJoin` attribute.](https://developer.mozilla.org/en-US/docs/Web/API/CanvasRenderingContext2D/lineJoin) Valid values: `bevel`, `miter`, `round`. Any other value falls back to `round`. |
+| scratch-color | string | `'#000000'` | The color you want to scratch away with your scratch card. Can be any valid CSS color. |
 | percentage-update | boolean | `false` | Flag to toggle the `percentage-update` event emitter on or off. |
 
 ### 🎈 Events
 
 | Name | Type | Description |
 |------|------|-------------|
-| percentage-update | `{ detail: number }` | Emits a custom event with the cleared amount as a percentage. |
+| percentage-update | `CustomEvent<number>` | Emits a custom event with the cleared amount as a percentage. Only fires when the `percentage-update` attribute is present. Emits `0` on initialization and `100` after `clearArea()` is called. |
 
 Example:
 
@@ -78,8 +78,15 @@ Example:
 </script>
 ```
 
+### 🛠️ Methods
+
+| Name | Description |
+|------|-------------|
+| `clearArea()` | Clears the whole scratch layer, revealing the content underneath. Emits `percentage-update` with `100` if the attribute is present. |
+| `fillArea()` | Covers the component again with the `scratch-color` or the `scratch-source` image. Emits `percentage-update` with `0` if the attribute is present. |
+
 ## ✔️ Caveats 
 
 1. Please avoid using `margin` on a content element since it can lead to improper sizing of the `canvas` element and therefore the content might be visible.
 
-2. Calculation of the cleared area is rounded with a 150 pixel error margin.
+2. Calculation of the cleared area samples the alpha value of every 146th pixel and rounds the resulting percentage to a whole number.
