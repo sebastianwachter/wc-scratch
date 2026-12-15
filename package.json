@@ -26,6 +26,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && tsc -p tsconfig.build.json",
+    "build:demo": "vite build --config vite.demo.config.ts",
     "lint": "npm run lint:typescript && npm run lint:standard",
     "lint:typescript": "tsc",
     "lint:standard": "eslint",

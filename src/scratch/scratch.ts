@@ -90,7 +90,7 @@ export class Scratch extends HTMLElement {
 
     this.canvas = shadowRoot.querySelector('canvas')!
     this.slotRef = shadowRoot.querySelector('slot')!
-    this.context = this.canvas.getContext('2d')
+    this.context = null
     this.lastPosition = { x: 0, y: 0 }
 
     this.canvas.addEventListener('mousedown', ({ clientX, clientY }: MouseEvent) => this.handleStart({ x: clientX, y: clientY }), false)
