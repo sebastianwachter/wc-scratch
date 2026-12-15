@@ -32,6 +32,8 @@ Now you can use the component in your markup:
 </wc-scratch>
 ```
 
+The canvas automatically uses your display's device pixel ratio when attached, so it stays sharp on high-DPI screens with no configuration required, while its CSS size stays the same.
+
 ## ⚙️ Configuration
 
 ### 🎰 Slot
