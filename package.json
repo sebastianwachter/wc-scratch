@@ -7,10 +7,11 @@
   "module": "./dist/wc-scratch.js",
   "browser": "./dist/wc-scratch.js",
   "exports": {
+    "types": "./dist/scratch/scratch.d.ts",
     "import": "./dist/wc-scratch.js",
     "require": "./dist/wc-scratch.umd.cjs"
   },
-  "types": "./dist/src/scratch.d.ts",
+  "types": "./dist/scratch/scratch.d.ts",
   "files": [
     "./dist/**/*"
   ],
@@ -24,7 +25,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && tsc -p tsconfig.build.json",
     "lint": "npm run lint:typescript && npm run lint:standard",
     "lint:typescript": "tsc",
     "lint:standard": "eslint",
@@ -38,15 +39,14 @@
     "minimatch": "10.2.4"
   },
   "devDependencies": {
-    "@types/node": "25.9.1",
-    "@vitest/coverage-v8": "4.1.8",
-    "canvas": "3.2.3",
-    "eslint": "9.39.2",
-    "jsdom": "29.1.1",
-    "neostandard": "0.13.0",
+    "@types/node": "26.6.12",
+    "@vitest/coverage-v8": "5.1.2",
+    "canvas": "3.2.5",
+    "eslint": "10.17.0",
+    "jsdom": "31.3.0",
+    "neostandard": "0.14.2",
     "typescript": "5.9.3",
-    "vite": "7.3.1",
-    "vite-plugin-dts": "4.5.4",
-    "vitest": "4.1.8"
+    "vite": "8.4.3",
+    "vitest": "5.1.2"
   }
 }
