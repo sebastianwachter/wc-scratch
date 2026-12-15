@@ -68,6 +68,12 @@ export class Scratch extends HTMLElement {
   isDrawing: boolean = false
 
   /**
+   * Abort controller whose signal removes the window level event listeners.
+   * @private {AbortController|null}
+   */
+  connectionController: AbortController | null = null
+
+  /**
    * Creates an instance of Scratch and initializes the local references as well as registers the mouse and touch event handlers.
    */
   constructor () {
@@ -82,16 +88,7 @@ export class Scratch extends HTMLElement {
     this.lastPosition = { x: 0, y: 0 }
 
     this.canvas.addEventListener('mousedown', ({ clientX, clientY }: MouseEvent) => this.handleStart({ x: clientX, y: clientY }), false)
-    window.addEventListener('mousemove', ({ clientX, clientY }: MouseEvent) => this.handleMove({ x: clientX, y: clientY }), false)
-    window.addEventListener('mouseup', () => this.handleEnd(), false)
     this.canvas.addEventListener('touchstart', ({ targetTouches: [{ clientX, clientY }] }: TouchEvent) => this.handleStart({ x: clientX, y: clientY }), false)
-    window.addEventListener('touchmove', (e: TouchEvent) => {
-      if (this.isDrawing) e.preventDefault()
-      const { targetTouches: [{ clientX, clientY }] } = e
-      this.handleMove({ x: clientX, y: clientY })
-    }, { passive: false })
-    window.addEventListener('touchcancel', () => this.handleEnd(), false)
-    window.addEventListener('touchend', () => this.handleEnd(), false)
   }
 
   /**
@@ -99,6 +96,19 @@ export class Scratch extends HTMLElement {
    * Uses the slot's width and height vlaues to set the canvas' size to hide the slot. Also fills the canvas initially with the defined color.
    */
   connectedCallback (): void {
+    this.connectionController?.abort()
+    this.connectionController = new AbortController()
+    const { signal } = this.connectionController
+    window.addEventListener('mousemove', ({ clientX, clientY }: MouseEvent) => this.handleMove({ x: clientX, y: clientY }), { signal })
+    window.addEventListener('mouseup', () => this.handleEnd(), { signal })
+    window.addEventListener('touchmove', (e: TouchEvent) => {
+      if (this.isDrawing) e.preventDefault()
+      const { targetTouches: [{ clientX, clientY }] } = e
+      this.handleMove({ x: clientX, y: clientY })
+    }, { passive: false, signal })
+    window.addEventListener('touchcancel', () => this.handleEnd(), { signal })
+    window.addEventListener('touchend', () => this.handleEnd(), { signal })
+
     const slotChildNodeBoundingClientRect = this.slotRef.assignedElements()[0].getBoundingClientRect()
     const newWidth = Math.floor(slotChildNodeBoundingClientRect.width)
     const newHeight = Math.floor(slotChildNodeBoundingClientRect.height)
@@ -108,6 +118,16 @@ export class Scratch extends HTMLElement {
     this.canvas.height = newHeight
     this.context = this.canvas.getContext('2d', { willReadFrequently: this.percentageUpdate })
     this.fillArea()
+  }
+
+  /**
+   * Lifecycle callback that gets invoked when the element is removed from the DOM.
+   * Removes the window level event listeners and resets the drawing state.
+   */
+  disconnectedCallback (): void {
+    this.connectionController?.abort()
+    this.connectionController = null
+    this.isDrawing = false
   }
 
   /**
@@ -294,7 +314,6 @@ export class Scratch extends HTMLElement {
      */
     const onlyAlphaChannel = this.getArrayWithValueOfQuadrupleAtNthIndex(data, 3)
     const chunkSize = 146
-    // Number of sampled pixels: the loop below visits indices 0, chunkSize, 2*chunkSize, ... < length.
     const totalChunks = Math.ceil(onlyAlphaChannel.length / chunkSize)
     let clearedChunks = 0
     for (let i = clearedChunks; i < onlyAlphaChannel.length; i += chunkSize) {

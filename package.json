@@ -39,6 +39,7 @@
     "minimatch": "10.2.4"
   },
   "devDependencies": {
+    "@open-wc/testing-helpers": "3.0.1",
     "@types/node": "26.6.12",
     "@vitest/browser-playwright": "5.1.2",
     "@vitest/coverage-v8": "5.1.2",
@@ -48,5 +49,8 @@
     "typescript": "5.9.3",
     "vite": "8.4.3",
     "vitest": "5.1.2"
+  },
+  "allowScripts": {
+    "fsevents@2.3.3": true
   }
 }
