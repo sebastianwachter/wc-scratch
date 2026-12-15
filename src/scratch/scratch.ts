@@ -68,6 +68,12 @@ export class Scratch extends HTMLElement {
   isDrawing: boolean = false
 
   /**
+   * Canvas-relative position of every touch that is currently scratching, keyed by Touch.identifier.
+   * @private {Map<number, Vector>}
+   */
+  activeTouches: Map<number, Vector> = new Map()
+
+  /**
    * Abort controller whose signal removes the window level event listeners.
    * @private {AbortController|null}
    */
@@ -88,7 +94,11 @@ export class Scratch extends HTMLElement {
     this.lastPosition = { x: 0, y: 0 }
 
     this.canvas.addEventListener('mousedown', ({ clientX, clientY }: MouseEvent) => this.handleStart({ x: clientX, y: clientY }), false)
-    this.canvas.addEventListener('touchstart', ({ targetTouches: [{ clientX, clientY }] }: TouchEvent) => this.handleStart({ x: clientX, y: clientY }), false)
+    this.canvas.addEventListener('touchstart', ({ targetTouches }: TouchEvent) => {
+      for (const { identifier, clientX, clientY } of Array.from(targetTouches)) {
+        if (!this.activeTouches.has(identifier)) this.handleStart({ x: clientX, y: clientY }, identifier)
+      }
+    }, false)
   }
 
   /**
@@ -104,11 +114,15 @@ export class Scratch extends HTMLElement {
     window.addEventListener('touchmove', (e: TouchEvent) => {
       if (e.targetTouches.length === 0) return
       if (this.isDrawing) e.preventDefault()
-      const { clientX, clientY } = e.targetTouches[0]
-      this.handleMove({ x: clientX, y: clientY })
+      let moved = false
+      for (const { identifier, clientX, clientY } of Array.from(e.targetTouches)) {
+        moved = this.handleMove({ x: clientX, y: clientY }, identifier, false) || moved
+      }
+      if (moved && this.percentageUpdate) this.calcAreaCleared()
     }, { passive: false, signal })
-    window.addEventListener('touchcancel', () => this.handleEnd(), { signal })
-    window.addEventListener('touchend', () => this.handleEnd(), { signal })
+    const handleTouchEnd = (e: TouchEvent): void => this.handleEnd(Array.from(e.changedTouches, ({ identifier }) => identifier))
+    window.addEventListener('touchcancel', handleTouchEnd, { signal })
+    window.addEventListener('touchend', handleTouchEnd, { signal })
 
     const slotChild: Element | undefined = this.slotRef.assignedElements()[0]
     const { width, height } = (slotChild ?? this).getBoundingClientRect()
@@ -136,6 +150,7 @@ export class Scratch extends HTMLElement {
     this.connectionController?.abort()
     this.connectionController = null
     this.isDrawing = false
+    this.activeTouches.clear()
   }
 
   /**
@@ -217,11 +232,18 @@ export class Scratch extends HTMLElement {
   /**
    * Handles an event type agnostic input start event.
    * @param {Vector} { x, y } The x and y coordinates where the start event is triggered.
+   * @param {number} [identifier] The Touch.identifier of the touch that started. Omit for mouse input.
    * @returns {void}
    */
-  handleStart ({ x, y }: Vector): void {
-    this.lastPosition = { x: x - this.offsetLeft, y: y - this.offsetTop }
-    this.scratch({ x: x - this.offsetLeft, y: y - this.offsetTop })
+  handleStart ({ x, y }: Vector, identifier?: number): void {
+    const position = { x: x - this.offsetLeft, y: y - this.offsetTop }
+    if (identifier === undefined) {
+      this.lastPosition = position
+      this.scratch(position)
+    } else {
+      this.activeTouches.set(identifier, position)
+      this.scratch(position, position, true)
+    }
     this.isDrawing = true
     if (this.percentageUpdate) this.calcAreaCleared()
   }
@@ -229,20 +251,40 @@ export class Scratch extends HTMLElement {
   /**
    * Handles an event type agnostic input move event.
    * @param {Vector} { x, y } The x and y coordinates where the move event is triggered.
-   * @returns {void}
+   * @param {number} [identifier] The Touch.identifier of the touch that moved. Omit for mouse input.
+   * @param {boolean} [updateArea] Whether to recalculate the cleared area when percentageUpdate is set. Defaults to true.
+   * @returns {boolean} true if the input was scratched, false if it was ignored.
    */
-  handleMove ({ x, y }: Vector): void {
-    if (!this.isDrawing) return
-    this.scratch({ x: x - this.offsetLeft, y: y - this.offsetTop })
-    if (this.percentageUpdate) this.calcAreaCleared()
+  handleMove ({ x, y }: Vector, identifier?: number, updateArea: boolean = true): boolean {
+    if (!this.isDrawing) return false
+    const position = { x: x - this.offsetLeft, y: y - this.offsetTop }
+    if (identifier === undefined) {
+      this.scratch(position)
+    } else {
+      const from = this.activeTouches.get(identifier)
+      if (from === undefined) return false
+      this.activeTouches.set(identifier, position)
+      this.scratch(position, from)
+    }
+    if (updateArea && this.percentageUpdate) this.calcAreaCleared()
+    return true
   }
 
   /**
    * Handles an event type agnostic input end or cancelled event.
+   * Mouse: ends the current mouse stroke.
+   * Touch: ends the specified touches. Drawing continues while other touches are still active.
+   * @param {number[]} [identifiers] The Touch.identifier values of the touches that ended or were cancelled.
    * @returns {void}
    */
-  handleEnd (): void {
-    this.isDrawing = false
+  handleEnd (identifiers?: number[]): void {
+    if (identifiers === undefined) {
+      this.isDrawing = this.activeTouches.size > 0
+      return
+    }
+    let removed = false
+    for (const identifier of identifiers) removed = this.activeTouches.delete(identifier) || removed
+    if (removed) this.isDrawing = this.activeTouches.size > 0
   }
 
   /**
@@ -301,17 +343,19 @@ export class Scratch extends HTMLElement {
   /**
    * Clears the color off the canvas at the given coordinates.
    * @param {Vector} { x, y } The coordinates at which color should be cleared off.
+   * @param {Vector} [from] The coordinates the stroke starts from. Defaults to the last position.
+   * @param {boolean} [isStart] Whether this is the first point of a stroke.
    * @returns {void}
    */
-  scratch ({ x, y }: Vector): void {
+  scratch ({ x, y }: Vector, from: Vector = this.lastPosition, isStart: boolean = !this.isDrawing): void {
     if (this.context === null) return
     this.context.beginPath()
     this.context.globalCompositeOperation = 'destination-out'
     this.context.lineWidth = this.brushSize
     this.context.lineJoin = this.brushShape
-    this.context.moveTo(this.lastPosition.x, this.lastPosition.y)
-    if (this.isDrawing) this.context.lineTo(x, y)
-    else this.context.lineTo(x + 0.1, y + 0.1)
+    this.context.moveTo(from.x, from.y)
+    if (isStart) this.context.lineTo(x + 0.1, y + 0.1)
+    else this.context.lineTo(x, y)
     this.context.closePath()
     this.context.stroke()
     this.lastPosition = { x, y }

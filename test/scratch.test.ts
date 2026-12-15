@@ -505,4 +505,208 @@ describe('wc-scratch', () => {
       expect(comp.lastPosition).toEqual({ x: 30, y: 40 })
     })
   })
+
+  describe('multitouch', () => {
+    const createTouch = (comp: Scratch, identifier: number, x: number, y: number): Touch => {
+      const { left, top } = comp.canvas.getBoundingClientRect()
+      return new Touch({ identifier, target: comp.canvas, clientX: left + x, clientY: top + y })
+    }
+
+    it('tracks two simultaneous touches with their own positions', async () => {
+      // Arrange
+      const comp = await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
+      const scratchSpy = vi.spyOn(comp, 'scratch')
+      const first = createTouch(comp, 1, 10, 10)
+      const second = createTouch(comp, 2, 50, 60)
+
+      // Act
+      comp.canvas.dispatchEvent(new TouchEvent('touchstart', { targetTouches: [first, second], changedTouches: [first, second] }))
+
+      // Assert
+      expect(comp.isDrawing).toBe(true)
+      expect(comp.activeTouches).toEqual(new Map([[1, { x: 10, y: 10 }], [2, { x: 50, y: 60 }]]))
+      expect(scratchSpy).toHaveBeenCalledTimes(2)
+      expect(scratchSpy).toHaveBeenNthCalledWith(2, { x: 50, y: 60 }, { x: 50, y: 60 }, true)
+    })
+
+    it('does not start a second stroke for a touch that is already tracked', async () => {
+      // Arrange
+      const comp = await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
+      const scratchSpy = vi.spyOn(comp, 'scratch')
+      const first = createTouch(comp, 1, 10, 10)
+
+      // Act
+      comp.canvas.dispatchEvent(new TouchEvent('touchstart', { targetTouches: [first], changedTouches: [first] }))
+      comp.canvas.dispatchEvent(new TouchEvent('touchstart', { targetTouches: [first], changedTouches: [first] }))
+
+      // Assert
+      expect(scratchSpy).toHaveBeenCalledTimes(1)
+      expect(comp.activeTouches.size).toBe(1)
+    })
+
+    it('moves each touch from its own last position', async () => {
+      // Arrange
+      const comp = await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
+      const first = createTouch(comp, 1, 10, 10)
+      const second = createTouch(comp, 2, 50, 60)
+      comp.canvas.dispatchEvent(new TouchEvent('touchstart', { targetTouches: [first, second], changedTouches: [first, second] }))
+      const scratchSpy = vi.spyOn(comp, 'scratch')
+
+      // Act
+      const movedFirst = createTouch(comp, 1, 20, 12)
+      const movedSecond = createTouch(comp, 2, 55, 70)
+      window.dispatchEvent(new TouchEvent('touchmove', { targetTouches: [movedFirst, movedSecond], changedTouches: [movedFirst, movedSecond] }))
+
+      // Assert
+      expect(scratchSpy).toHaveBeenCalledTimes(2)
+      expect(scratchSpy).toHaveBeenNthCalledWith(1, { x: 20, y: 12 }, { x: 10, y: 10 })
+      expect(scratchSpy).toHaveBeenNthCalledWith(2, { x: 55, y: 70 }, { x: 50, y: 60 })
+      expect(comp.activeTouches).toEqual(new Map([[1, { x: 20, y: 12 }], [2, { x: 55, y: 70 }]]))
+    })
+
+    it('keeps drawing with the remaining touch when one touch ends', async () => {
+      // Arrange
+      const comp = await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
+      const first = createTouch(comp, 1, 10, 10)
+      const second = createTouch(comp, 2, 50, 60)
+      comp.canvas.dispatchEvent(new TouchEvent('touchstart', { targetTouches: [first, second], changedTouches: [first, second] }))
+
+      // Act
+      window.dispatchEvent(new TouchEvent('touchend', { targetTouches: [second], changedTouches: [first] }))
+
+      // Assert
+      expect(comp.isDrawing).toBe(true)
+      expect([...comp.activeTouches.keys()]).toEqual([2])
+
+      // Arrange
+      const scratchSpy = vi.spyOn(comp, 'scratch')
+      const movedSecond = createTouch(comp, 2, 60, 60)
+
+      // Act
+      window.dispatchEvent(new TouchEvent('touchmove', { targetTouches: [movedSecond], changedTouches: [movedSecond] }))
+
+      // Assert
+      expect(scratchSpy).toHaveBeenCalledTimes(1)
+      expect(scratchSpy).toHaveBeenCalledWith({ x: 60, y: 60 }, { x: 50, y: 60 })
+
+      // Act
+      window.dispatchEvent(new TouchEvent('touchend', { targetTouches: [], changedTouches: [movedSecond] }))
+
+      // Assert
+      expect(comp.isDrawing).toBe(false)
+      expect(comp.activeTouches.size).toBe(0)
+    })
+
+    it('ends only the cancelled touch on touchcancel', async () => {
+      // Arrange
+      const comp = await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
+      const first = createTouch(comp, 1, 10, 10)
+      const second = createTouch(comp, 2, 50, 60)
+      comp.canvas.dispatchEvent(new TouchEvent('touchstart', { targetTouches: [first, second], changedTouches: [first, second] }))
+
+      // Act
+      window.dispatchEvent(new TouchEvent('touchcancel', { targetTouches: [second], changedTouches: [first] }))
+
+      // Assert
+      expect(comp.isDrawing).toBe(true)
+      expect([...comp.activeTouches.keys()]).toEqual([2])
+    })
+
+    it('ignores moves of touches that never started on the canvas', async () => {
+      // Arrange
+      const comp = await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
+      const first = createTouch(comp, 1, 10, 10)
+      comp.canvas.dispatchEvent(new TouchEvent('touchstart', { targetTouches: [first], changedTouches: [first] }))
+      const scratchSpy = vi.spyOn(comp, 'scratch')
+      const stranger = createTouch(comp, 3, 80, 80)
+
+      // Act
+      window.dispatchEvent(new TouchEvent('touchmove', { targetTouches: [stranger], changedTouches: [stranger] }))
+
+      // Assert
+      expect(scratchSpy).not.toHaveBeenCalled()
+      expect(comp.activeTouches.has(3)).toBe(false)
+    })
+
+    it('calculates the cleared area once per touchmove event with multiple touches', async () => {
+      // Arrange
+      const comp = await fixture<Scratch>(html`<wc-scratch percentage-update><p>Scratch!</p></wc-scratch>`)
+      const first = createTouch(comp, 1, 10, 10)
+      const second = createTouch(comp, 2, 50, 60)
+      comp.canvas.dispatchEvent(new TouchEvent('touchstart', { targetTouches: [first, second], changedTouches: [first, second] }))
+      const scratchSpy = vi.spyOn(comp, 'scratch')
+      const calcSpy = vi.spyOn(comp, 'calcAreaCleared')
+
+      // Act
+      const movedFirst = createTouch(comp, 1, 20, 12)
+      const movedSecond = createTouch(comp, 2, 55, 70)
+      window.dispatchEvent(new TouchEvent('touchmove', { targetTouches: [movedFirst, movedSecond], changedTouches: [movedFirst, movedSecond] }))
+
+      // Assert
+      expect(scratchSpy).toHaveBeenCalledTimes(2)
+      expect(calcSpy).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps single touch behavior: start, move and end', async () => {
+      // Arrange
+      const comp = await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
+      const scratchSpy = vi.spyOn(comp, 'scratch')
+      const touch = createTouch(comp, 1, 10, 10)
+
+      // Act
+      comp.canvas.dispatchEvent(new TouchEvent('touchstart', { targetTouches: [touch], changedTouches: [touch] }))
+
+      // Assert
+      expect(comp.isDrawing).toBe(true)
+      expect(scratchSpy).toHaveBeenCalledTimes(1)
+      expect(scratchSpy).toHaveBeenLastCalledWith({ x: 10, y: 10 }, { x: 10, y: 10 }, true)
+
+      // Act
+      const moved = createTouch(comp, 1, 30, 40)
+      window.dispatchEvent(new TouchEvent('touchmove', { targetTouches: [moved], changedTouches: [moved] }))
+
+      // Assert
+      expect(comp.isDrawing).toBe(true)
+      expect(scratchSpy).toHaveBeenCalledTimes(2)
+      expect(scratchSpy).toHaveBeenLastCalledWith({ x: 30, y: 40 }, { x: 10, y: 10 })
+
+      // Act
+      window.dispatchEvent(new TouchEvent('touchend', { targetTouches: [], changedTouches: [moved] }))
+
+      // Assert
+      expect(comp.isDrawing).toBe(false)
+
+      // Act
+      const movedAfterEnd = createTouch(comp, 1, 60, 60)
+      window.dispatchEvent(new TouchEvent('touchmove', { targetTouches: [movedAfterEnd], changedTouches: [movedAfterEnd] }))
+
+      // Assert
+      expect(scratchSpy).toHaveBeenCalledTimes(2)
+      expect(comp.activeTouches.size).toBe(0)
+    })
+
+    it('clears all active touches when it is removed from the DOM', async () => {
+      // Arrange
+      const comp = await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
+      const first = createTouch(comp, 1, 10, 10)
+      const second = createTouch(comp, 2, 50, 60)
+      comp.canvas.dispatchEvent(new TouchEvent('touchstart', { targetTouches: [first, second], changedTouches: [first, second] }))
+      const scratchSpy = vi.spyOn(comp, 'scratch')
+      const movedFirst = createTouch(comp, 1, 20, 12)
+      const movedSecond = createTouch(comp, 2, 55, 70)
+
+      // Act
+      comp.remove()
+
+      // Assert
+      expect(comp.isDrawing).toBe(false)
+
+      // Act
+      window.dispatchEvent(new TouchEvent('touchmove', { targetTouches: [movedFirst, movedSecond], changedTouches: [movedFirst, movedSecond] }))
+
+      // Assert
+      expect(scratchSpy).not.toHaveBeenCalled()
+      expect(comp.activeTouches.size).toBe(0)
+    })
+  })
 })
