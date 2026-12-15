@@ -3,7 +3,7 @@ import { playwright } from '@vitest/browser-playwright'
 
 export default defineConfig({
   test: {
-    globals: true,
+    include: ['test/**/*.test.ts'],
     exclude: ['**/node_modules/**'],
     browser: {
       enabled: true,
@@ -12,7 +12,16 @@ export default defineConfig({
       instances: [{ browser: 'chromium' }]
     },
     coverage: {
-      reporter: ['text', 'json-summary', 'json']
+      provider: 'v8',
+      include: ['src/**/*.ts'],
+      exclude: ['src/vite-env.d.ts'],
+      reporter: ['text', 'json-summary', 'json'],
+      thresholds: {
+        statements: 94,
+        branches: 85,
+        functions: 93,
+        lines: 100
+      }
     }
   }
 })

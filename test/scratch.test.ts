@@ -5,22 +5,28 @@ import {
   it,
   vi
 } from 'vitest'
+import {
+  fixture,
+  fixtureCleanup,
+  html,
+  oneEvent
+} from '@open-wc/testing-helpers'
 
 import { Scratch, ScratchEvents } from '../src/scratch/scratch'
 
 describe('wc-scratch', () => {
   afterEach(() => {
     vi.restoreAllMocks()
-    document.body.innerHTML = ''
+    fixtureCleanup()
   })
 
   it('is defined', async () => {
     // Arrange & Act
-    document.body.innerHTML = '<wc-scratch><p>Scratch!</p></wc-scratch>'
-    const comp = document.querySelector('wc-scratch')
+    const comp = await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
 
     // Assert
-    expect(comp).toBeDefined()
+    expect(customElements.get('wc-scratch')).toBe(Scratch)
+    expect(comp).toBeInstanceOf(Scratch)
   })
 
   it.each([
@@ -30,8 +36,7 @@ describe('wc-scratch', () => {
     ['any', 'round']
   ])('should set valid CanvasLineJoin: %s -> %s', async (input, expected) => {
     // Arrange & Act
-    document.body.innerHTML = `<wc-scratch brush-shape=${input}><p>Scratch!</p></wc-scratch>`
-    const comp = document.querySelector('wc-scratch') as Scratch
+    const comp = await fixture<Scratch>(html`<wc-scratch brush-shape=${input}><p>Scratch!</p></wc-scratch>`)
 
     // Assert
     expect(comp.brushShape).toEqual(expected)
@@ -39,9 +44,8 @@ describe('wc-scratch', () => {
 
   it.each([false, true])('should scroll the view when touching', async (param) => {
     // Arrange
-    document.body.innerHTML = '<wc-scratch><p>Scratch!</p></wc-scratch>'
-    const comp = document.querySelector('wc-scratch') as Scratch
-    expect(comp.context).not.toBeNull()
+    const comp = await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
+    expect(comp.context).toBeInstanceOf(CanvasRenderingContext2D)
     comp.isDrawing = param
 
     const touch = new Touch({ identifier: 1, target: document.body, clientX: 1, clientY: 1 })
@@ -60,27 +64,67 @@ describe('wc-scratch', () => {
     expect(handleMoveSpy).toHaveBeenCalledTimes(1)
   })
 
-  it.each([Object.values(ScratchEvents)])('can emit event: %s', async (name) => {
+  it('does not handle window events after it is removed from the DOM', async () => {
     // Arrange
-    document.body.innerHTML = '<wc-scratch><p>Scratch!</p></wc-scratch>'
-    const comp = document.querySelector('wc-scratch') as Scratch
-    let res = -1
-    comp.addEventListener(name, (e: CustomEvent) => (res = e.detail))
+    const comp = await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
+    comp.isDrawing = true
+    const handleMoveSpy = vi.spyOn(comp, 'handleMove')
+    const handleEndSpy = vi.spyOn(comp, 'handleEnd')
+    const touch = new Touch({ identifier: 1, target: document.body, clientX: 1, clientY: 1 })
 
     // Act
-    comp?.emitEvent(name, 10)
+    comp.remove()
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 1, clientY: 1 }))
+    window.dispatchEvent(new MouseEvent('mouseup'))
+    window.dispatchEvent(new TouchEvent('touchmove', { targetTouches: [touch] }))
+    window.dispatchEvent(new TouchEvent('touchend'))
+    window.dispatchEvent(new TouchEvent('touchcancel'))
 
     // Assert
-    expect(res).toEqual(10)
+    expect(handleMoveSpy).not.toHaveBeenCalled()
+    expect(handleEndSpy).not.toHaveBeenCalled()
+    expect(comp.isDrawing).toEqual(false)
+  })
+
+  it('handles window events again once it is re-appended to the DOM', async () => {
+    // Arrange
+    const comp = await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
+    const parent = comp.parentElement!
+    comp.remove()
+    const handleMoveSpy = vi.spyOn(comp, 'handleMove')
+    const handleEndSpy = vi.spyOn(comp, 'handleEnd')
+    const touch = new Touch({ identifier: 1, target: document.body, clientX: 1, clientY: 1 })
+
+    // Act
+    parent.appendChild(comp)
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 1, clientY: 1 }))
+    window.dispatchEvent(new MouseEvent('mouseup'))
+    window.dispatchEvent(new TouchEvent('touchmove', { targetTouches: [touch] }))
+    window.dispatchEvent(new TouchEvent('touchend'))
+    window.dispatchEvent(new TouchEvent('touchcancel'))
+
+    // Assert
+    expect(handleMoveSpy).toHaveBeenCalledTimes(2)
+    expect(handleEndSpy).toHaveBeenCalledTimes(3)
+  })
+
+  it.each([Object.values(ScratchEvents)])('can emit event: %s', async (name) => {
+    // Arrange
+    const comp = await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
+    const eventPromise = oneEvent(comp, name) as Promise<CustomEvent<number>>
+
+    // Act
+    comp.emitEvent(name, 10)
+
+    // Assert
+    const event = await eventPromise
+    expect(event.detail).toEqual(10)
   })
 
   it.each([false, true])('handles user event: start with percentage-update: %s', async (param) => {
     // Arrange
-    document.body.innerHTML = param
-      ? '<wc-scratch percentage-update><p>Scratch!</p></wc-scratch>'
-      : '<wc-scratch><p>Scratch!</p></wc-scratch>'
-    const comp = document.querySelector('wc-scratch') as Scratch
-    expect(comp.context).not.toBeNull()
+    const comp = await fixture<Scratch>(html`<wc-scratch ?percentage-update=${param}><p>Scratch!</p></wc-scratch>`)
+    expect(comp.context).toBeInstanceOf(CanvasRenderingContext2D)
 
     const imageDataSpy = vi.spyOn(comp.context!, 'getImageData')
     const imageData = { data: new Uint8ClampedArray(900).fill(255) } as unknown as ImageData
@@ -101,11 +145,8 @@ describe('wc-scratch', () => {
 
   it.each([false, true])('handles user event: move with percentage-update: %s', async (param) => {
     // Arrange
-    document.body.innerHTML = param
-      ? '<wc-scratch percentage-update><p>Scratch!</p></wc-scratch>'
-      : '<wc-scratch><p>Scratch!</p></wc-scratch>'
-    const comp = document.querySelector('wc-scratch') as Scratch
-    expect(comp.context).not.toBeNull()
+    const comp = await fixture<Scratch>(html`<wc-scratch ?percentage-update=${param}><p>Scratch!</p></wc-scratch>`)
+    expect(comp.context).toBeInstanceOf(CanvasRenderingContext2D)
 
     const imageDataSpy = vi.spyOn(comp.context!, 'getImageData')
     const imageData = { data: new Uint8ClampedArray(900).fill(255) } as unknown as ImageData
@@ -126,8 +167,7 @@ describe('wc-scratch', () => {
 
   it('handles user event: end', async () => {
     // Arrange
-    document.body.innerHTML = '<wc-scratch><p>Scratch!</p></wc-scratch>'
-    const comp = document.querySelector('wc-scratch') as Scratch
+    const comp = await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
     comp.isDrawing = true
 
     // Act
@@ -139,9 +179,8 @@ describe('wc-scratch', () => {
 
   it.each([0, 1, 2, 3])('generates an array with values at nth: %s index of given array', async (nth) => {
     // Arrange
-    document.body.innerHTML = '<wc-scratch><p>Scratch!</p></wc-scratch>'
-    const comp = document.querySelector('wc-scratch') as Scratch
-    expect(comp).not.toBeNull()
+    const comp = await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
+    expect(comp).toBeInstanceOf(Scratch)
     const sourceArray = [1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4]
     const quadrupleAmount = sourceArray.length / 4
 
@@ -155,13 +194,12 @@ describe('wc-scratch', () => {
 
   it('calculates its cleared area', async () => {
     // Arrange
-    document.body.innerHTML = `
+    const comp = await fixture<Scratch>(html`
       <wc-scratch percentage-update>
         <h1>Scratch!</h1>
       </wc-scratch>
-    `
-    const comp = document.querySelector('wc-scratch') as Scratch
-    expect(comp.context).not.toBeNull()
+    `)
+    expect(comp.context).toBeInstanceOf(CanvasRenderingContext2D)
 
     const imageDataSpy = vi.spyOn(comp.context!, 'getImageData')
     // calcAreaCleared samples the alpha channel at indices 0, 146, 292, ... (stride 146). 800 RGBA values
@@ -216,11 +254,8 @@ describe('wc-scratch', () => {
 
   it.each([false, true])('can fill the component with percentage-update: %s', async (param) => {
     // Arrange
-    document.body.innerHTML = param
-      ? '<wc-scratch percentage-update><p>Scratch!</p></wc-scratch>'
-      : '<wc-scratch><p>Scratch!</p></wc-scratch>'
-    const comp = document.querySelector('wc-scratch') as Scratch
-    expect(comp.context).not.toBeNull()
+    const comp = await fixture<Scratch>(html`<wc-scratch ?percentage-update=${param}><p>Scratch!</p></wc-scratch>`)
+    expect(comp.context).toBeInstanceOf(CanvasRenderingContext2D)
     comp.context!.canvas.width = 5
     comp.context!.canvas.height = 10
 
@@ -243,11 +278,8 @@ describe('wc-scratch', () => {
 
   it.each([false, true])('can clear the component with percentage-update: %s', async (param) => {
     // Arrange
-    document.body.innerHTML = param
-      ? '<wc-scratch percentage-update><p>Scratch!</p></wc-scratch>'
-      : '<wc-scratch><p>Scratch!</p></wc-scratch>'
-    const comp = document.querySelector('wc-scratch') as Scratch
-    expect(comp.context).not.toBeNull()
+    const comp = await fixture<Scratch>(html`<wc-scratch ?percentage-update=${param}><p>Scratch!</p></wc-scratch>`)
+    expect(comp.context).toBeInstanceOf(CanvasRenderingContext2D)
     comp.context!.canvas.width = 10
     comp.context!.canvas.height = 5
 
@@ -269,13 +301,12 @@ describe('wc-scratch', () => {
   })
 
   it.each([false, true])('sets the scratch source image element when set: %s', async (param) => {
-    // Arrange
-    document.body.innerHTML = param
-      ? '<wc-scratch percentage-update><p>Scratch!</p><img slot="scratch-source" src="any" /></wc-scratch>'
-      : '<wc-scratch><p>Scratch!</p></wc-scratch>'
-    const comp = document.querySelector('wc-scratch') as Scratch
+    // Arrange & Act
+    const comp = param
+      ? await fixture<Scratch>(html`<wc-scratch percentage-update><p>Scratch!</p><img slot="scratch-source" src="any" /></wc-scratch>`)
+      : await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
 
-    // Act & Assert
+    // Assert
     if (param) {
       expect(comp.scratchSourceImage).toBeInstanceOf(HTMLImageElement)
     } else {
