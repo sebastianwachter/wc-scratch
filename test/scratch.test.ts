@@ -14,6 +14,16 @@ import {
 
 import { Scratch, ScratchEvents } from '../src/scratch/scratch'
 
+const captureWindowErrors = (): { errors: ErrorEvent[], stop: () => void } => {
+  const errors: ErrorEvent[] = []
+  const onError = (event: ErrorEvent): void => {
+    errors.push(event)
+    event.preventDefault()
+  }
+  window.addEventListener('error', onError)
+  return { errors, stop: () => window.removeEventListener('error', onError) }
+}
+
 describe('wc-scratch', () => {
   afterEach(() => {
     vi.restoreAllMocks()
@@ -42,7 +52,7 @@ describe('wc-scratch', () => {
     expect(comp.brushShape).toEqual(expected)
   })
 
-  it.each([false, true])('should scroll the view when touching', async (param) => {
+  it.each([false, true])('prevents default on touchmove only while drawing and forwards the touch to handleMove (drawing: %s)', async (param) => {
     // Arrange
     const comp = await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
     expect(comp.context).toBeInstanceOf(CanvasRenderingContext2D)
@@ -62,6 +72,43 @@ describe('wc-scratch', () => {
     // Assert
     expect(preventDefaultSpy).toHaveBeenCalledTimes(param ? 1 : 0)
     expect(handleMoveSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not throw on touchmove without any target touch', async () => {
+    // Arrange
+    const comp = await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
+    comp.isDrawing = true
+    const handleMoveSpy = vi.spyOn(comp, 'handleMove')
+    const { errors, stop } = captureWindowErrors()
+
+    // Act
+    try {
+      window.dispatchEvent(new TouchEvent('touchmove', { targetTouches: [] }))
+    } finally {
+      stop()
+    }
+
+    // Assert
+    expect(errors).toEqual([])
+    expect(handleMoveSpy).not.toHaveBeenCalled()
+  })
+
+  it('does not throw when connected without a slotted element', () => {
+    // Arrange
+    const comp = document.createElement('wc-scratch')
+    const { errors, stop } = captureWindowErrors()
+
+    // Act
+    try {
+      document.body.appendChild(comp)
+    } finally {
+      stop()
+      comp.remove()
+    }
+
+    // Assert
+    expect(errors).toEqual([])
+    expect(comp.context).toBeInstanceOf(CanvasRenderingContext2D)
   })
 
   it('does not handle window events after it is removed from the DOM', async () => {
@@ -108,7 +155,7 @@ describe('wc-scratch', () => {
     expect(handleEndSpy).toHaveBeenCalledTimes(3)
   })
 
-  it.each([Object.values(ScratchEvents)])('can emit event: %s', async (name) => {
+  it.each(Object.values(ScratchEvents))('can emit event: %s', async (name) => {
     // Arrange
     const comp = await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
     const eventPromise = oneEvent(comp, name) as Promise<CustomEvent<number>>
@@ -119,6 +166,18 @@ describe('wc-scratch', () => {
     // Assert
     const event = await eventPromise
     expect(event.detail).toEqual(10)
+  })
+
+  it('starts drawing on mousedown on the canvas', async () => {
+    // Arrange
+    const comp = await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
+    expect(comp.isDrawing).toBe(false)
+
+    // Act
+    comp.canvas.dispatchEvent(new MouseEvent('mousedown', { clientX: 5, clientY: 5 }))
+
+    // Assert
+    expect(comp.isDrawing).toBe(true)
   })
 
   it.each([false, true])('handles user event: start with percentage-update: %s', async (param) => {
@@ -175,6 +234,26 @@ describe('wc-scratch', () => {
 
     // Assert
     expect(comp.isDrawing).toEqual(false)
+  })
+
+  it.each(['abc', '', '0', '-3', 'Infinity'])('falls back to brush size 10 for invalid brush-size: "%s"', async (value) => {
+    // Arrange
+    const comp = await fixture<Scratch>(html`<wc-scratch brush-size=${value}><p>Scratch!</p></wc-scratch>`)
+
+    // Act
+    comp.scratch({ x: 1, y: 1 })
+
+    // Assert
+    expect(comp.brushSize).toBe(10)
+    expect(comp.context!.lineWidth).toBe(10)
+  })
+
+  it('falls back to black for an invalid scratch-color', async () => {
+    // Arrange & Act
+    const comp = await fixture<Scratch>(html`<wc-scratch scratch-color="not-a-color"><p>Scratch!</p></wc-scratch>`)
+
+    // Assert
+    expect(comp.scratchColor).toBe('#000000')
   })
 
   it.each([0, 1, 2, 3])('generates an array with values at nth: %s index of given array', async (nth) => {
@@ -252,6 +331,22 @@ describe('wc-scratch', () => {
     expect(res).toEqual(100)
   })
 
+  it('does not emit NaN when calculating the cleared area without any pixel data', async () => {
+    // Arrange
+    const comp = await fixture<Scratch>(html`<wc-scratch percentage-update><p>Scratch!</p></wc-scratch>`)
+    expect(comp.context).toBeInstanceOf(CanvasRenderingContext2D)
+    vi.spyOn(comp.context!, 'getImageData').mockImplementationOnce(() => ({ data: new Uint8ClampedArray(0) }) as unknown as ImageData)
+    let res = -1
+    comp.addEventListener(ScratchEvents.PERCENTAGE_UPDATE, (e: CustomEvent<number>) => (res = e.detail))
+
+    // Act
+    comp.calcAreaCleared()
+
+    // Assert
+    expect(Number.isNaN(res)).toBe(false)
+    expect(res).toEqual(0)
+  })
+
   it.each([false, true])('can fill the component with percentage-update: %s', async (param) => {
     // Arrange
     const comp = await fixture<Scratch>(html`<wc-scratch ?percentage-update=${param}><p>Scratch!</p></wc-scratch>`)
@@ -274,6 +369,29 @@ describe('wc-scratch', () => {
     expect(spy).toHaveBeenCalledWith(0, 0, 5, 10)
     expect(calcSpy).toBeCalledTimes(param ? 1 : 0)
     if (param) expect(calcSpy).toHaveBeenCalledWith(ScratchEvents.PERCENTAGE_UPDATE, 0)
+  })
+
+  it('fills the canvas again after it was cleared', async () => {
+    // Arrange
+    const comp = await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
+    const context = comp.context!
+    context.canvas.width = 10
+    context.canvas.height = 10
+    const alphaAt00 = (): number => context.getImageData(0, 0, 1, 1).data[3]
+
+    comp.fillArea()
+    expect(alphaAt00()).toBe(255)
+
+    comp.clearArea()
+    expect(alphaAt00()).toBe(0)
+    expect(context.globalCompositeOperation).toBe('source-over')
+
+    // Act
+    comp.fillArea()
+
+    // Assert
+    expect(alphaAt00()).toBe(255)
+    expect(context.globalCompositeOperation).toBe('source-over')
   })
 
   it.each([false, true])('can clear the component with percentage-update: %s', async (param) => {
@@ -300,17 +418,91 @@ describe('wc-scratch', () => {
     if (param) expect(calcSpy).toHaveBeenCalledWith(ScratchEvents.PERCENTAGE_UPDATE, 100)
   })
 
-  it.each([false, true])('sets the scratch source image element when set: %s', async (param) => {
+  it('returns the scratch-source image element when one is set', async () => {
     // Arrange & Act
-    const comp = param
-      ? await fixture<Scratch>(html`<wc-scratch percentage-update><p>Scratch!</p><img slot="scratch-source" src="any" /></wc-scratch>`)
-      : await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
+    const comp = await fixture<Scratch>(html`<wc-scratch percentage-update><p>Scratch!</p><img slot="scratch-source" src="any" /></wc-scratch>`)
 
     // Assert
-    if (param) {
-      expect(comp.scratchSourceImage).toBeInstanceOf(HTMLImageElement)
-    } else {
-      expect(comp.scratchSourceImage).toBeNull()
-    }
+    expect(comp.scratchSourceImage).toBeInstanceOf(HTMLImageElement)
+  })
+
+  it('returns null as scratch-source image element when none is set', async () => {
+    // Arrange & Act
+    const comp = await fixture<Scratch>(html`<wc-scratch><p>Scratch!</p></wc-scratch>`)
+
+    // Assert
+    expect(comp.scratchSourceImage).toBeNull()
+  })
+
+  describe('pointer coordinates while the page is scrolled', () => {
+    afterEach(() => {
+      window.scrollTo(0, 0)
+    })
+
+    it('maps a start position to canvas coordinates when the page is scrolled vertically', async () => {
+      // Arrange
+      const wrapper = await fixture<HTMLElement>(html`
+        <div>
+          <div style="height:2000px"></div>
+          <wc-scratch><div style="width:200px;height:100px"></div></wc-scratch>
+          <div style="height:3000px"></div>
+        </div>
+      `)
+      const comp = wrapper.querySelector<Scratch>('wc-scratch')!
+      window.scrollTo(0, 1900)
+      expect(window.scrollY).toBe(1900)
+      const rect = comp.canvas.getBoundingClientRect()
+      expect(rect.top).toBeGreaterThan(0)
+
+      // Act
+      comp.handleStart({ x: rect.left + 30, y: rect.top + 40 })
+
+      // Assert
+      expect(comp.lastPosition).toEqual({ x: 30, y: 40 })
+    })
+
+    it('maps a start position to canvas coordinates when the page is scrolled horizontally', async () => {
+      // Arrange
+      const wrapper = await fixture<HTMLElement>(html`
+        <div style="display:flex">
+          <div style="flex:none;width:2000px;height:10px"></div>
+          <wc-scratch><div style="width:200px;height:100px"></div></wc-scratch>
+          <div style="flex:none;width:3000px;height:10px"></div>
+        </div>
+      `)
+      const comp = wrapper.querySelector<Scratch>('wc-scratch')!
+      window.scrollTo(1900, 0)
+      expect(window.scrollX).toBe(1900)
+      const rect = comp.canvas.getBoundingClientRect()
+      expect(rect.left).toBeGreaterThan(0)
+
+      // Act
+      comp.handleStart({ x: rect.left + 30, y: rect.top + 40 })
+
+      // Assert
+      expect(comp.lastPosition).toEqual({ x: 30, y: 40 })
+    })
+
+    it('maps a dispatched mousedown on the canvas to canvas coordinates when the page is scrolled', async () => {
+      // Arrange
+      const wrapper = await fixture<HTMLElement>(html`
+        <div>
+          <div style="height:2000px"></div>
+          <wc-scratch><div style="width:200px;height:100px"></div></wc-scratch>
+          <div style="height:3000px"></div>
+        </div>
+      `)
+      const comp = wrapper.querySelector<Scratch>('wc-scratch')!
+      window.scrollTo(0, 1900)
+      expect(window.scrollY).toBe(1900)
+      const rect = comp.canvas.getBoundingClientRect()
+
+      // Act
+      comp.canvas.dispatchEvent(new MouseEvent('mousedown', { clientX: rect.left + 30, clientY: rect.top + 40 }))
+
+      // Assert
+      expect(comp.isDrawing).toBe(true)
+      expect(comp.lastPosition).toEqual({ x: 30, y: 40 })
+    })
   })
 })
