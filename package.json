@@ -47,7 +47,7 @@
     "eslint": "10.17.0",
     "neostandard": "0.14.2",
     "playwright": "1.66.0",
-    "typescript": "5.9.3",
+    "typescript": "7.0.2",
     "vite": "8.4.3",
     "vitest": "5.1.2"
   },
