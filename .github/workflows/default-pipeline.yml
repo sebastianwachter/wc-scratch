@@ -7,7 +7,7 @@ jobs:
     name: "Static Code Analysis - Lint Standard"
     steps:
       - uses: "actions/checkout@v7"
-      - uses: "actions/setup-node@v6"
+      - uses: "actions/setup-node@v7"
         with:
           node-version: 24
           cache: "npm"
@@ -19,7 +19,7 @@ jobs:
     name: "Static Code Analysis - Typescript"
     steps:
       - uses: "actions/checkout@v7"
-      - uses: "actions/setup-node@v6"
+      - uses: "actions/setup-node@v7"
         with:
           node-version: 24
           cache: "npm"
@@ -42,7 +42,7 @@ jobs:
     name: "Unit Tests"
     steps:
       - uses: "actions/checkout@v7"
-      - uses: "actions/setup-node@v6"
+      - uses: "actions/setup-node@v7"
         with:
           node-version: 24
           cache: "npm"
@@ -57,7 +57,7 @@ jobs:
     name: "Build"
     steps:
       - uses: "actions/checkout@v7"
-      - uses: "actions/setup-node@v6"
+      - uses: "actions/setup-node@v7"
         with:
           node-version: 24
           cache: "npm"
@@ -72,7 +72,7 @@ jobs:
     name: "Publish to NPM"
     steps:
       - uses: "actions/checkout@v7"
-      - uses: "actions/setup-node@v6"
+      - uses: "actions/setup-node@v7"
         with:
           node-version: 24
           cache: "npm"
