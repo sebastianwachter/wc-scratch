@@ -89,6 +89,6 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/') # yamllint disable-line rule:quoted-strings
     name: "Create GitHub release"
     steps:
-      - uses: "ergebnis/.github/actions/github/release/create@1.13.4"
+      - uses: "ergebnis/.github/actions/github/release/create@1.17.1"
         with:
           github-token: "${{ secrets.GITHUB_TOKEN }}"
